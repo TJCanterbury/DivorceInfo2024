@@ -75,6 +75,7 @@ l = np.zeros((I));
 l_z = np.zeros((I, Z));
 rho = np.zeros((J,3,2));
 a = np.zeros((J,J,2,Z))
+a2 = np.zeros((J,J,2,Z))
 b = np.zeros((J,J,2))
 P = np.zeros((J,J,Z,2))
 PKJZ = np.zeros((J,J,Z))
@@ -154,7 +155,7 @@ def init_q():
             q_z[:,0] = 1/(I-G_0)
         else:
             K = 0;
-            sigma_obs = sigma + z*Noise
+            sigma_obs = sigma + Noise
             # first is q_i, or q_i after observation when z=Z-1
             for i in range(I-G_0):
                 K += np.exp(-(((i-G)/N)**2)/(2.*sigma_obs**2));
@@ -202,7 +203,7 @@ def Mass(j, i):
 
 def init_ab():
     """Calculate a and b for finding P(k|j,z,L)"""
-    global a, b
+    global a, b, a2
     a[:,:,:,:]=0
     b[:,:,:]=0
     for j in range(J):
@@ -227,12 +228,32 @@ def init_ab():
             if i >= G_0:
                 b[j,n1,H] += q[H_i(i)]*p1
                 b[j,n2,H] += q[H_i(i)]*p2
+    # For Gridz
+    for z in range(Z):
+        if z > 1:
+            for j in range(J):
+                for k in range(J):
+                    a2[j,k,L,z]=a[j,k,L,z]
+                    a2[j,k,H,z]=a[j,k,H,z]
+
+                    for y in range(z-1):
+                        a2L = 0
+                        a2H = 0
+                        for k2 in range(J):
+                            a2L += a2[j,k2,L,z]*a[k2,k,L,z]
+                            a2H += a2[j,k2,H,z]*a[k2,k,H,z]
+                        a2[j,k,L,z] = a2L
+                        a2[j,k,H,z] = a2H
+
+                    a[j,k,L,z]=a2[j,k,L,z]
+                    a[j,k,H,z]=a2[j,k,H,z]
+    
 
 def init_Pkjzs():
     """Calculate the probability that Post is k, given prior is j,
     strategy is z and partner is L or H.
     Also, P(k|j,z) is the transition probability from belief j/J to 
-    belief k/J, given observation strategy \psi(j/J)=z and 
+    belief k/J, given observation strategy psi(j/J)=z and 
     offspring mass information. For Bayesian updating from 
     observation and offspring mass for all j and z"""
     global P, PKJZ
@@ -268,7 +289,7 @@ def init_Pij():
 
 def init():
     """"""
-    global V, Vz, HC, HM, a_f
+    global V, Vz, HC, HM, a_f, q_z, l_z, a, a2, P, PKJZ, R
 
     print("Initialising Variables")
     init__G_0()
@@ -277,6 +298,14 @@ def init():
     Vz = np.zeros((J,Z))
     HC = np.zeros(J)
     HM = np.zeros(J)
+    # if gridz:
+    # q_z = np.zeros((I-G_0, Z));
+    # l_z = np.zeros((I, Z));
+    # a = np.zeros((J,J,2,Z))
+    # a2 = np.zeros((J,J,2,Z))
+    # P = np.zeros((J,J,Z,2))
+    # PKJZ = np.zeros((J,J,Z))
+    # R = np.zeros((J,Z))
     init_strat()
     init_q()
     init_l()
@@ -448,6 +477,7 @@ def diff3():
 def DP_iter():
     """Find the ESS strategies for given context, 
     iterate strategy until b(x[j])=x[j] for all j"""
+    global npost
     init()
     INo = 0
     print("Initial Resident Strategy")
@@ -459,7 +489,8 @@ def DP_iter():
         # Generate pop from parameters and strategy x[j]
         init_rho()
         popx()
-        print("\nResident \eta: {}".format(npost))
+        print("\nResident eta: {}".format(npost))
+        # npost = B
 
         difffit = 1;
         # iterate back in time to find best response b(x[j]) for all j
@@ -1089,21 +1120,104 @@ def NoisyQplots(dir="./Results_obs/"):
     init()
     SimpRun(dir)
 
-def H_Scarcity(dir):
-    global a_H, G_0, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
-    B_space = [s/20 for s in range(21)]
+def usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab):
     
+    max_age = len(age_H_start[:,0])
+    font = {'size'   : 10}
+    plt.rc('font', **font)
+    plt.rcParams['axes.labelsize'] =15
+    plt.plot(sig_space, Observed_L, label="L", linewidth=4, alpha=0.7)
+    plt.plot(sig_space, Observed_H, label="H", linewidth=4, alpha=0.7)
+    # plt.plot(sig_space, Observed, label="Total", linewidth=4, linestyle= "dashed", color="k", alpha=0.7)
+    plt.legend().set_zorder(1)
+    plt.ylim(0,1)
+    plt.xlabel(xlab)
+    plt.ylabel("Proportion of seasons observed")
+    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
+    plt.savefig(dir+"summary.png", format="png", bbox_inches='tight',dpi=600)
+    plt.close()
+
+def canon_plots(dir, max_age, Canons, sig_space, etas, xlab, ylim):
+    
+        fig, ax1 = plt.subplots()
+        max_age = 10
+        # max_age = len(Canons[0])
+        for i in range(1,max_age+1):
+            # col = (0.,1-i/(max_age+1),0.5)
+            if i > 1:
+                col = 1-((1/(i*i*0.5)))
+                col = (col,col,col)
+            else:
+                col = (0.,0.,0.)
+    
+            # canon = [can[i] for can in Canons if len(can)>i]
+            # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
+           
+            if i < max_age:
+                canon = [can[i] for can in Canons if len(can)>i]
+                ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed",
+                  zorder=max_age - i + 1, color = col)
+            else:
+                canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
+                ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed",
+                  zorder=max_age - i + 1, color = col)
+        
+        ax2 = ax1.twinx()
+        entropy = []
+        for i in etas:
+            entropy.append(sc.entropy([i,(1-i)],base=2))
+        # Total_entropy = []
+        ax2.plot(sig_space, entropy, label="Eta", color="red")
+        ax2.tick_params(axis='y', labelcolor="red")
+        # ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(max_age+5)
+        ax1.set_xlabel(xlab)
+        ax1.set_ylim(0.,ylim)
+        ax2.set_ylim(0.,1.)
+        ax1.set_xlim(min(sig_space),max(sig_space))
+        ax1.set_ylabel("Value of social cue")
+        ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
+        ax1.set_frame_on(False) # make it transparent
+        ax2.set_frame_on(True) # add background
+        fig.tight_layout()
+        ax2.patch.set_visible(False)
+        legend = ax1.legend(
+            title="Female age",
+            loc=7,
+            fontsize='small',
+            fancybox=True
+        )
+
+        fig.add_artist(legend)
+        legend.set_zorder(100)
+        for spine in ax1.spines.values():
+            spine.set_zorder(max_age+6)
+        for spine in ax2.spines.values():
+            spine.set_zorder(max_age+7)
+    
+        ax1.spines['top'].set_visible(False)
+        ax2.spines['top'].set_visible(False)
+        # ax1.set_facecolor((221/255, 255/255, 179/255))
+        plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
+        plt.savefig(dir+"canons.png", dpi=600, bbox_inches="tight")
+        plt.close()
+
+def H_Scarcity(dir):
+    global a_H, G_0, Z, fq,  sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
+    sig_space = [s/20 for s in range(21)]
+    
+
     Observed_L = []
     Observed_H = []
-    age_uncert = []
+    Observed = []
     Canons = []
     etas = []
 
-    for b in B_space:
+    for b in sig_space:
         B=b
         init()
         barcode=Barcode()
         print(barcode)
+
 
         if not os.path.exists(dir+barcode):
             print("Finding DP solution ~")
@@ -1118,85 +1232,24 @@ def H_Scarcity(dir):
         f = open(dir+barcode+"eta.csv")
         for line in f.readlines():
             etas.append(float(line))
-        ageplt(dir,barcode)
+        ageplt(dir, barcode)
 
         # Calculate total amount of observations
-        Total_Observed_L = (age_L_start[1:,:]*psi[:,0]/(Z-1)).sum(axis=1).sum()
-        Total_Observed_H = (age_H_start[1:,:]*psi[:,0]/(Z-1)).sum(axis=1).sum()
+        Total_Observed_L = (age_L_start[1:,:]*psi[:,0]/(Z-1)).sum(axis=1).sum()/len(age_L_start[1:,0])
+        Total_Observed_H = (age_H_start[1:,:]*psi[:,0]/(Z-1)).sum(axis=1).sum()/len(age_L_start[1:,0])
         Observed_L.append(Total_Observed_L)
         Observed_H.append(Total_Observed_H)
-        age_uncert.append( age_H_start.sum(axis=1)/(age_L_start.sum(axis=1)+age_H_start.sum(axis=1)) )
+        Observed.append(Total_Observed_H+Total_Observed_L)
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
-    
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    fs = 15
-    max_age = len(age_H_start[1:,:])
-    plt.plot(B_space, np.array(Observed_L)/max_age, linewidth=4, label = "L")
-    plt.plot(B_space, np.array(Observed_H)/max_age, linewidth=4, label = "H")
-    plt.legend().set_zorder(1)
-    plt.xlabel("Abundance of H (β)", fontsize=fs)
-    plt.ylabel("Proportion of seasons observed", fontsize=fs)
-    plt.ylim(0,1.1)
-    plt.xlim(0,1)
-    plt.savefig(dir+"summaryO.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
 
-    for i in range(1,11):
-        if i < 10:
-            uncert = [sc.entropy([u[i], 1-u[i]],base=2) for u in age_uncert]
-            plt.plot(B_space, uncert, label=i, color = (0.,((1-d)**i),0.5), linestyle="dashed", linewidth=2, alpha=0.7)
-        else:
-            uncert = [sc.entropy([(val:=np.mean(u[i:])), 1-val],base=2) for u in age_uncert]
-            plt.plot(B_space, uncert, label="10+", linestyle="dashed", color = "k", linewidth=2, alpha=0.7)
-        
-
-    plt.legend(title="Female age", loc=2).set_zorder(1)
-    plt.xlabel("Abundance of H (β)", fontsize=fs)
-    plt.ylabel("Shannon entropy of partner quality", fontsize=fs)
-    plt.ylim(0,1.1)
-    plt.savefig(dir+"entropy_ages.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-
-    plt.rc('font', **font)
-    fig, ax1 = plt.subplots()
-    ax2 = ax1.twinx()
-    
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(B_space, entropy, label="η", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    for i in range(1,11):
-        if i <10:
-            canon = [can[i] for can in Canons]
-            ax1.plot(B_space, canon,label=i,linestyle="dashed", color = (0.,1-i/10,0.5))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(B_space, canon,label="10+",linestyle="dashed", color = (0.,0.,0.))
-    
-        # elif i == 9:
-            # canon = [can[i:].sum()/len(can[i:]) for can in Canons]
-            # ax1.plot(B_space, canon, color = "k", alpha=(1-i/10))
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Abundance of H (β)", fontsize=fs)
-    # ax1.set_ylim(0,0.03)
-    ax1.set_xlim(0,1)
-    ax1.set_ylim(0.,0.07)
-    ax2.set_ylim(0.,1.)
-    ax1.set_ylabel("Adaptive value of information", fontsize=fs)
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", fontsize=fs, color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    fig.tight_layout()
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-    print(sc.entropy([0.5,1-0.5],base=2))
+    # Plot:
+    xlab = "Population-level frequency of high-quality males (β)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.25)
 
 def Variance(dir):
     global a_H, G_0, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
@@ -1239,47 +1292,12 @@ def Variance(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
-    max_age = len(age_H_start[:,0])
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="L", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="H", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed, label="Total", linewidth=4, linestyle= "dashed", color="k", alpha=0.7)
-    plt.legend().set_zorder(1)
-    plt.xlabel("Offpsring Mass Standard Deviation")
-    plt.ylabel("Total amount observed over max lifetime")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-    
-    fig, ax1 = plt.subplots()
-    for i in range(1,11):
-        if i < 10:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (0.,1-i/10,0.5))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (0.,0.,0.))
-    ax2 = ax1.twinx()
-    
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Offspring Mass \u03C3")
-    ax1.set_ylabel("Canonical cost of not observing")
-    ax2.set_ylabel("Entropy of male quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    fig.tight_layout()
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    xlab = "Offspring mass standard deviation"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.25)
 
 def Mean(dir):
     global a_H, G_0, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
@@ -1323,66 +1341,13 @@ def Mean(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     #     Total_entropy.append(((age_H_start[1:,:]+age_L_start[1:,:])*entropy).sum(axis=1).sum())
     
-    # plt.plot(sig_space, Total_entropy)
-    # plt.show()
-    max_age = len(age_H_start[:,0])
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="L", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="H", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed, label="Total", linewidth=4, linestyle= "dashed", color="k", alpha=0.7)
-    plt.legend().set_zorder(1)
-    plt.xlabel("Mean Difference (δ)")
-    plt.ylabel("Proportions of seasons observed")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-
-  
-    fig, ax1 = plt.subplots()
-    max_age = 10
-    for i in range(1,max_age+1):
-        if i > 1:
-            col = 1-((1/(i*i*0.5)))
-        else:
-            col = 0
-
-        # canon = [can[i] for can in Canons if len(can)>i]
-        # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-       
-        if i < max_age:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (col,col,col))
-    
-    ax2 = ax1.twinx()
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Mean Difference (δ)")
-    ax1.set_ylim(0.,0.07)
-    ax2.set_ylim(0.,1.)
-    ax1.set_xlim(0.,25)
-    ax1.set_ylabel("Value of social cue")
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    fig.tight_layout()
-    # ax1.set_facecolor((221/255, 255/255, 179/255))
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    xlab = "Mean Difference (δ)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.25)
 
 def Mortality(dir):
     global a_H, G_0, Z, fq, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
@@ -1431,67 +1396,13 @@ def Mortality(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     #     Total_entropy.append(((age_H_start[1:,:]+age_L_start[1:,:])*entropy).sum(axis=1).sum())
     
-    # plt.plot(sig_space, Total_entropy)
-    # plt.show()
-    max_age = len(age_H_start[:,0])
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="L", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="H", linewidth=4, alpha=0.7)
-    # plt.plot(sig_space, Observed, label="Total", linewidth=4, linestyle= "dashed", color="k", alpha=0.7)
-    plt.legend().set_zorder(1)
-    plt.ylim(0,1)
-    plt.xlabel("Mortality rate (μ)")
-    plt.ylabel("Proportion of seasons observed")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
 
-  
-    fig, ax1 = plt.subplots()
-    max_age = 10
-    for i in range(1,max_age+1):
-        if i > 1:
-            col = 1-((1/(i*i*0.5)))
-        else:
-            col = 0
-
-        # canon = [can[i] for can in Canons if len(can)>i]
-        # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-       
-        if i < max_age:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (col,col,col))
-    
-    ax2 = ax1.twinx()
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Mortality rate (μ)")
-    ax1.set_ylim(0.,0.12)
-    ax2.set_ylim(0.,1.)
-    ax1.set_xlim(0.,1.)
-    ax1.set_ylabel("Value of social cue")
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    fig.tight_layout()
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    # ax1.set_facecolor((221/255, 255/255, 179/255))
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, "Mortality rate (μ)")
+    canon_plots(dir, 10, Canons, sig_space, etas, "Mortality rate (μ)", 0.7)
 
 def ORisk(dir):
     global a_H, G_0, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
@@ -1535,66 +1446,13 @@ def ORisk(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
-    max_age = len(age_H_start[:,0])
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="Low", color="teal", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="High", color="orange", linewidth=4, alpha=0.7)
-    # plt.plot(sig_space, Observed, label="All", linewidth=4, color="k", alpha=0.7)
-    plt.legend(title="Male quality")
-    plt.xlabel("Observation Cost ($C_{μ}$)")
-    plt.ylim(0,1)
-    plt.ylabel("Proportions of seasons observed")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-
-  
-    fig, ax1 = plt.subplots()
-    max_age = 10
-    for i in range(1,max_age+1):
-        if i > 1:
-            col = 1-((1/(i*i*0.5)))
-        else:
-            col = 0
-
-        # canon = [can[i] for can in Canons if len(can)>i]
-        # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-       
-        if i < max_age:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (col,col,col))
-    
-    ax2 = ax1.twinx()
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Observation Cost ($C_{μ}$)")
-    ax1.set_ylim(0.,0.05)
-    ax1.ticklabel_format(scilimits=(-2,-10))
-    ax2.set_ylim(0.,1.)
-    # ax1.set_xlim(0.,25)
-    ax1.set_ylabel("Value of social cue")
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    fig.tight_layout()
-    # ax1.set_facecolor((221/255, 255/255, 179/255))
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-
+    # Plot:
+    xlab = "Observation Cost ($C_{μ}$)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.7)
 
 def Carecost(dir):
     global a_H, G_0, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
@@ -1638,72 +1496,20 @@ def Carecost(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
-    max_age = len(age_H_start[:,0])
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="Low", color="teal", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="High", color="orange", linewidth=4, alpha=0.7)
-    # plt.plot(sig_space, Observed, label="All", linewidth=4, color="k", alpha=0.7)
-    plt.legend(title="Male quality")
-    plt.xlabel("Observation Cost ($C_{O}$)")
-    plt.ylim(0,1)
-    plt.ylabel("Proportions of seasons observed")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-
-  
-    fig, ax1 = plt.subplots()
-    max_age = 10
-    for i in range(1,max_age+1):
-        if i > 1:
-            col = 1-((1/(i*i*0.5)))
-        else:
-            col = 0
-
-        # canon = [can[i] for can in Canons if len(can)>i]
-        # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-       
-        if i < max_age:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (col,col,col))
-    
-    ax2 = ax1.twinx()
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Observation Cost ($C_{O}$)")
-    ax1.set_ylim(0.,0.12)
-    ax1.ticklabel_format(scilimits=(-2,-10))
-    ax2.set_ylim(0.,1.)
-    # ax1.set_xlim(0.,25)
-    ax1.set_ylabel("Value of social cue")
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    fig.tight_layout()
-    # ax1.set_facecolor((221/255, 255/255, 179/255))
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    # Plot:
+    xlab = "Observation Cost ($C_{O}$)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.7)
 
 def FemQual(dir):
     global a_H, G_0, fq, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
     # sig_space = [0,0.5,0.6,0.7,0.8,0.9,1,1.1,1.2,1.3,1.4,1.5,2,2.5,3,3.5,4]
     # sig_space = [0,3,3.5,4]
     # sig_space = [0,4]
-    sig_space = [s/10 for s in range(41)]
+    sig_space = [s/10 for s in range(41)]+[4.5,5.0,5.5,6.0,6.5,7.0,7.5,8.0,8.5,9.0,10.0]
 
     print(sig_space)
 
@@ -1744,66 +1550,13 @@ def FemQual(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
-    #     Total_entropy.append(((age_H_start[1:,:]+age_L_start[1:,:])*entropy).sum(axis=1).sum())
     
-    # plt.plot(sig_space, Total_entropy)
-    # plt.show()
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="L", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="H", linewidth=4, alpha=0.7)
-    # plt.plot(sig_space, Observed, label="Total", linewidth=4, linestyle= "dashed", color="k", alpha=0.7)
-    plt.legend()
-    plt.ylim(0,1)
-    plt.xlabel("Relative Female Quality")
-    plt.ylabel("Proportion of seasons observed")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
-
-  
-    fig, ax1 = plt.subplots()
-    max_age = 10
-    for i in range(1,max_age+1):
-        if i > 1:
-            col = 1-((1/(i*i*0.5)))
-        else:
-            col = 0
-
-        # canon = [can[i] for can in Canons if len(can)>i]
-        # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-       
-        if i < max_age:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (col,col,col))
-    
-    ax2 = ax1.twinx()
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True)
-    ax1.set_xlabel("Relative Female Quality (F)")
-    ax1.set_ylim(0.,0.12)
-    ax2.set_ylim(0.,1.)
-    ax1.set_xlim(0.,4.)
-    ax1.set_ylabel("Value of social cue")
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    fig.tight_layout()
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    # ax1.set_facecolor((221/255, 255/255, 179/255))
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    # Plot:
+    xlab = "Relative Female Quality (F)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.7)
 
 def BothCosts(dir):
     global a_H, G_0, fq, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
@@ -1854,6 +1607,7 @@ def BothCosts(dir):
             canon = 0
             for j in range(J):
                 canon += age_H_start[0,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+                canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
             Canons[s,t] = canon # Adaptive value of cue for first time partners 
             
             #plot
@@ -1883,11 +1637,11 @@ def Reset():
     N = 20; #number of grid points per standard deviation
         ## Observation parameters ##
     Z = 2;
-    Noise = 0.
+    Noise = 1.
         ## Costs ##
     careRisk = 0.0
     obsRisk = 0.0
-    C=0.005 
+    C=0.0025 
     fq = 1
 
 def NoFeedback_mean(dir):
@@ -1951,6 +1705,7 @@ def NoFeedback_mean(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     #     Total_entropy.append(((age_H_start[1:,:]+age_L_start[1:,:])*entropy).sum(axis=1).sum())
     
@@ -1997,7 +1752,7 @@ def NoFeedback_mean(dir):
     ax2.tick_params(axis='y', labelcolor="red")
     ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
     ax1.set_xlabel("Mean Difference (δ)")
-    ax1.set_ylim(0.,0.07)
+    ax1.set_ylim(0.,0.25)
     ax2.set_ylim(0.,1.)
     ax1.set_xlim(0.,25)
     ax1.set_ylabel("Value of social cue")
@@ -2073,6 +1828,7 @@ def NoFeedback_mu(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
     max_age = len(age_H_start[:,0])
@@ -2117,7 +1873,7 @@ def NoFeedback_mu(dir):
     ax2.tick_params(axis='y', labelcolor="red")
     ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
     ax1.set_xlabel("Observation Cost ($C_{μ}$)")
-    ax1.set_ylim(0.,0.05)
+    ax1.set_ylim(0.,0.25)
     ax2.set_ylim(0.,1.)
     ax1.ticklabel_format(scilimits=(-2,-10))
     # ax1.set_xlim(0.,25)
@@ -2220,6 +1976,7 @@ def NoFeedback_Cc(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
     max_age = len(age_H_start[:,0])
@@ -2264,7 +2021,7 @@ def NoFeedback_Cc(dir):
     ax2.tick_params(axis='y', labelcolor="red")
     ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
     ax1.set_xlabel("Observation Cost ($C_{O}$)")
-    ax1.set_ylim(0.,0.12)
+    ax1.set_ylim(0.,0.25)
     ax2.set_ylim(0.,1.)
     ax1.ticklabel_format(scilimits=(-2,-10))
     # ax1.set_xlim(0.,25)
@@ -2368,6 +2125,7 @@ def NoFeedback_varsigma(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
     max_age = len(age_H_start[:,0])
@@ -2412,7 +2170,7 @@ def NoFeedback_varsigma(dir):
     ax2.tick_params(axis='y', labelcolor="red")
     ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
     ax1.set_xlabel("Observation Noise (𝜍)")
-    ax1.set_ylim(0.,0.12)
+    ax1.set_ylim(0.,0.25)
     ax2.set_ylim(0.,1.)
     ax1.ticklabel_format(scilimits=(-2,-10))
     # ax1.set_xlim(0.,25)
@@ -2471,65 +2229,64 @@ def Varsigma(dir):
         canon = 0
         for j in range(J):
             canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
         Canons.append(canon)
     
-    max_age = len(age_H_start[:,0])
-    font = {'size'   : 10}
-    plt.rc('font', **font)
-    plt.rcParams['axes.labelsize'] =15
-    plt.plot(sig_space, Observed_L, label="Low", color="teal", linewidth=4, alpha=0.7)
-    plt.plot(sig_space, Observed_H, label="High", color="orange", linewidth=4, alpha=0.7)
-    # plt.plot(sig_space, Observed, label="All", linewidth=4, color="k", alpha=0.7)
-    plt.legend(title="Male quality")
-    plt.xlabel("Observation Noise (𝜍)")
-    plt.ylim(0,1)
-    plt.ylabel("Proportions of seasons observed")
-    plt.savefig(dir+"summary.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    # Plot:
+    xlab = r"Observation Noise ($\varsigma$)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.7)
 
-  
-    fig, ax1 = plt.subplots()
-    max_age = 10
-    for i in range(1,max_age+1):
-        if i > 1:
-            col = 1-((1/(i*i*0.5)))
-        else:
-            col = 0
+def GridZ(dir):
+    global a_H, G_0, Z, sigma, C, obsRisk, O, B, d, Noise, careRisk, obsRisk
+    sig_space = [2]+[s*10+1 for s in range(1,10)]
 
-        # canon = [can[i] for can in Canons if len(can)>i]
-        # ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-       
-        if i < max_age:
-            canon = [can[i] for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label=i,linestyle="dashed", color = (col,col,col))
-        else:
-            canon = [can[i:].sum()/len(can[i:]) for can in Canons if len(can)>i]
-            ax1.plot(sig_space[:len(canon)], canon,label="10+",linestyle="dashed", color = (col,col,col))
+    print(sig_space)
+
+    Observed_L = []
+    Observed_H = []
+    age_uncert = []
+    Observed = []
+    Canons = []
+    etas = []
+
+    for z in sig_space:
+        Z=z
+        init()
+        barcode=Barcode()
+        print(barcode)
+
+
+        if not os.path.exists(dir+barcode):
+            print("Finding DP solution ~")
+            SimpRun(dir)
+        
+        #Reads and processes data for plotting if it already exists
+        x[:,0] = np.genfromtxt(dir+barcode+"x.csv", delimiter=",")
+        psi[:,0] = np.genfromtxt(dir+barcode+"psi.csv", delimiter=",")
+        age_H_start = np.genfromtxt(dir+barcode+"age_H_start.csv", delimiter=",")
+        age_L_start = np.genfromtxt(dir+barcode+"age_L_start.csv", delimiter=",")
+        Vz = np.genfromtxt(dir+barcode+"Vz.csv", delimiter=",")
+        f = open(dir+barcode+"eta.csv")
+        for line in f.readlines():
+            etas.append(float(line))
+
+        # Calculate total amount of observations
+        Total_Observed_L = (age_L_start[1:,:]*psi[:,0]/(Z-1)).sum(axis=1).sum()/len(age_L_start[1:,0])
+        Total_Observed_H = (age_H_start[1:,:]*psi[:,0]/(Z-1)).sum(axis=1).sum()/len(age_L_start[1:,0])
+        Observed_L.append(Total_Observed_L)
+        Observed_H.append(Total_Observed_H)
+        Observed.append(Total_Observed_H+Total_Observed_L)
+        canon = 0
+        for j in range(J):
+            canon += age_H_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+            canon += age_L_start[:,j]*(Vz[j,psi[j,0]] -Vz[j,0])
+        Canons.append(canon)
     
-    ax2 = ax1.twinx()
-    entropy = []
-    for i in etas:
-        entropy.append(sc.entropy([i,(1-i)],base=2))
-    # Total_entropy = []
-    ax2.plot(sig_space, entropy, label="Eta", color="red")
-    ax2.tick_params(axis='y', labelcolor="red")
-    ax1.legend(title="Female age", loc=7, fontsize='small', fancybox=True).set_zorder(1)
-    ax1.set_xlabel("Observation Noise (𝜍)")
-    ax1.set_ylim(0.,0.12)
-    ax1.ticklabel_format(scilimits=(-2,-10))
-    ax2.set_ylim(0.,1.)
-    # ax1.set_xlim(0.,25)
-    ax1.set_ylabel("Value of social cue")
-    ax2.set_ylabel("Shannon entropy of pairing pool quality", color = "red")
-    ax1.set_zorder(1)
-    ax1.set_frame_on(False) # make it transparent
-    ax2.set_frame_on(True) # add background
-    ax1.spines['top'].set_visible(False)
-    ax2.spines['top'].set_visible(False)
-    fig.tight_layout()
-    # ax1.set_facecolor((221/255, 255/255, 179/255))
-    plt.savefig(dir+"canons.pdf", format="pdf", bbox_inches='tight',dpi=600)
-    plt.close()
+    # Plot:
+    xlab = "Strategy grid fineness (Z)"
+    usage_plots(dir, age_H_start, sig_space, Observed_L, Observed_H, xlab)
+    canon_plots(dir, 10, Canons, sig_space, etas, xlab, 0.7)
 
 ## Run ##
 def main(argv):
@@ -2540,6 +2297,7 @@ def main(argv):
     global b, P, PKJZ, psi, x, Pij, V, R, Vz, HC, HM
 
     ### Experiments ###
+    # version = "../results_no_eta/"
     version = "../results/"
 
     # Reset()
@@ -2548,9 +2306,14 @@ def main(argv):
     # NoFeedback_varsigma(version+Experiment)
 
     # Reset()
-    # Experiment = "Noise_feedback/"
+    # Experiment = "Noise2/"
     # print(Experiment)
     # Varsigma(version+Experiment)
+
+    # Reset()
+    # Experiment = "GridZ/"
+    # print(Experiment)
+    # GridZ(version+Experiment)
 
     # Reset()
     # Experiment= "NoFeedback_mu/"
@@ -2594,86 +2357,92 @@ def main(argv):
     # print(Experiment)
     # NoFeedback_mean(version+Experiment)
 
-    Reset()
-    Noise = 10.
-    Experiment = "HighNoise/"
-    print(Experiment)
-    NoisyQplots(dir=version+Experiment)
 
     Reset()
-    Experiment = "Baseline/"
+    Experiment = "H_scarcity/"
     print(Experiment)
-    full_explore(dir=version+Experiment)
+    H_Scarcity(dir=version+Experiment)
 
-    Reset()
-    C=0.005
-    Experiment = "Mean2/"
-    print(Experiment)
-    Mean(dir=version+Experiment)
+    # Reset()
+    # Noise = 10.
+    # Experiment = "HighNoise/"
+    # print(Experiment)
+    # NoisyQplots(dir=version+Experiment)
+
+    # Reset()
+    # Experiment = "Baseline/"
+    # print(Experiment)
+    # full_explore(dir=version+Experiment)
+
+    # Reset()
+    # C=0.0025
+    # Experiment = "Mean2/"
+    # print(Experiment)
+    # Mean(dir=version+Experiment)
     
-    Reset()
-    C=0.01
-    Experiment = "Mean0/"
-    print(Experiment)
-    Mean(dir=version+Experiment)
+    # Reset()
+    # C=0.01
+    # Experiment = "Mean0/"
+    # print(Experiment)
+    # Mean(dir=version+Experiment)
 
-    Reset()
-    C=0.
-    obsRisk=0.0005
-    Experiment = "MortORonly/"
-    print(Experiment)
-    Mortality(dir=version+Experiment)
+    # Reset()
+    # C=0.
+    # obsRisk=0.00025
+    # Experiment = "MortORonly/"
+    # print(Experiment)
+    # Mortality(dir=version+Experiment)
     
-    Reset()
-    C=0.005
-    obsRisk=0.
-    Experiment = "Mort/"
-    print(Experiment)
-    Mortality(dir=version+Experiment)
+    # Reset()
+    # C=0.0025
+    # obsRisk=0.
+    # Experiment = "Mort/"
+    # print(Experiment)
+    # Mortality(dir=version+Experiment)
 
-    Reset()
-    C=0.
-    obsRisk=0.0005
-    fq = 3.5
-    Experiment = "HighF_and_Cmu/"
-    print(Experiment)
-    Mortality(dir=version+Experiment)
+    # Reset()
+    # C=0.
+    # obsRisk=0.00025
+    # fq = 3.5
+    # Experiment = "HighF_and_Cmu/"
+    # print(Experiment)
+    # Mortality(dir=version+Experiment)
     
-    Reset()
-    C=0.005
-    obsRisk=0.
-    fq = 2
-    Experiment = "mort_Co_fvH/"
-    print(Experiment)
-    Mortality(dir=version+Experiment)
+    # Reset()
+    # C=0.0025
+    # obsRisk=0.
+    # fq = 2
+    # Experiment = "mort_Co_fvH/"
+    # print(Experiment)
+    # Mortality(dir=version+Experiment)
 
-    Reset()
-    C=0.005
-    obsRisk=0.0
-    Experiment = "FemQual/"
-    print(Experiment)
-    FemQual(dir=version+Experiment)
+    # Reset()
+    # C=0.0025
+    # obsRisk=0.0
+    # Experiment = "FemQual/"
+    # print(Experiment)
+    # FemQual(dir=version+Experiment)
 
-    Reset()
-    C=0.0
-    obsRisk=0.0005
-    Experiment = "FemQualrisk/"
-    print(Experiment)
-    FemQual(dir=version+Experiment)
+    # Reset()
+    # C=0.0
+    # obsRisk=0.00025
+    # Experiment = "FemQualrisk/"
+    # print(Experiment)
+    # FemQual(dir=version+Experiment)
 
-    Reset()
-    C=0.
-    obsRisk=0.001
-    Experiment = "HighCmu/"
-    print(Experiment)
-    Mortality(dir=version+Experiment)
+    # Reset()
+    # C=0.
+    # obsRisk=0.0005
+    # Experiment = "HighCmu/"
+    # print(Experiment)
+    # Mortality(dir=version+Experiment)
     
-    Reset()
-    C=0.01
-    obsRisk=0.
-    Experiment = "HighCo/"
-    print(Experiment)
-    Mortality(dir=version+Experiment)
+    # Reset()
+    # C=0.005
+    # obsRisk=0.
+    # Experiment = "HighCo/"
+    # print(Experiment)
+    # Mortality(dir=version+Experiment)
 
     # Not currently working due to use of faulty unicodeit package:
     # Reset()
